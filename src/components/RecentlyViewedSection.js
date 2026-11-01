@@ -87,6 +87,24 @@ const RecentlyViewedSection = ({ navigation, refreshKey }) => {
 
   const loadItems = useCallback(async () => {
     const list = await getRecentlyViewed();
+    if (!list || list.length === 0) {
+      setItems([]);
+      return;
+    }
+    try {
+      const ids = list.map(it => it.id || it.product_id).filter(Boolean);
+      if (ids.length > 0 && productService && productService.filterActiveProducts) {
+        const activeRes = await productService.filterActiveProducts(ids);
+        if (activeRes && activeRes.status && Array.isArray(activeRes.active_ids)) {
+          const activeSet = new Set(activeRes.active_ids.map(String));
+          const filtered = list.filter(it => activeSet.has(String(it.id || it.product_id)));
+          setItems(filtered);
+          return;
+        }
+      }
+    } catch (e) {
+      console.warn('Error filtering active recently viewed items:', e);
+    }
     setItems(list || []);
   }, []);
 

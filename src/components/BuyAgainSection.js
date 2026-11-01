@@ -79,7 +79,7 @@ const BuyAgainSection = ({ navigation, refreshKey }) => {
     try {
       // First try dedicated previously-purchased-items endpoint
       const res = await orderService.getPreviouslyPurchasedItems(1, 15);
-      if (res && res.status && Array.isArray(res.data) && res.data.length > 0) {
+      if (res && res.status && Array.isArray(res.data)) {
         setItems(res.data);
         return;
       }

@@ -118,6 +118,15 @@ const getTopBvDeals = async (pincode, page = 1, limit = 20) => {
     }
 };
 
+const filterActiveProducts = async (ids) => {
+    try {
+        const response = await api.post('/products/filter-active', { ids });
+        return response.data;
+    } catch (error) {
+        return { status: false, active_ids: ids };
+    }
+};
+
 export const productService = {
     search,
     getTrendingSearches,
@@ -126,5 +135,6 @@ export const productService = {
     getProductsByCategory,
     getProductsBySubcategory,
     checkPincode,
-    getTopBvDeals
+    getTopBvDeals,
+    filterActiveProducts
 };
