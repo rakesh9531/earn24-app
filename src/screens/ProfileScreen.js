@@ -385,8 +385,9 @@ const ProfileScreen = ({ navigation }) => {
 
     const handleShare = async (referralCode) => {
         try {
+            const shareMessage = `🎉 Join me on EARN24!\n\nSign Up today and get exclusive cashback, offers & rewards on every order! 🛍️✨\n\n🔹 Referral Code: ${referralCode}\n🔹 Download & Sign Up: https://play.google.com/store/apps/details?id=com.earn24.app\n\n(Enter referral code during Sign Up to unlock your bonus)`;
             await Share.share({
-                message: `Sign Up Earn24 with my referral code: ${referralCode}`,
+                message: shareMessage,
             });
         } catch (error) {
             showAlert('error', 'Share Failed', error.message);
