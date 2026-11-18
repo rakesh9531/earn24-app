@@ -442,12 +442,12 @@ const ProductDetailsScreen = () => {
 
   const handleShareProduct = async () => {
     try {
-      const shareUrl = `https://earn24.in/product/${currentProductId}`;
-      const message = `Check out ${product.name || 'this product'} on Earn24!\nPrice: ₹${sellingPrice.toFixed(2)}\n\nShop Now: ${shareUrl}`;
+      const playStoreUrl = 'https://play.google.com/store/apps/details?id=com.earn24.app';
+      const message = `🛍️ Check out ${product.name || 'this product'} on EARN24!\n💰 Special Price: ₹${sellingPrice.toFixed(2)}\n\n📲 Order now on EARN24 App:\n${playStoreUrl}\n\n(Install the EARN24 app to order this product & earn instant cashback)`;
       await Share.share({
-        title: product.name || 'Earn24 Product',
+        title: product.name || 'EARN24 Product',
         message: message,
-        url: shareUrl,
+        url: playStoreUrl,
       });
     } catch (error) {
       console.error('Share error:', error);
