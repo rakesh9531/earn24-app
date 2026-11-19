@@ -279,7 +279,8 @@ const ProductDetailsScreen = () => {
   const token = authContext ? authContext.token : null;
   const pincodeContext = usePincode();
   const pincode = pincodeContext ? pincodeContext.pincode : null;
-  const rawProduct = route.params && route.params.product ? route.params.product : null;
+  const deepProductId = route.params?.productId || route.params?.id;
+  const rawProduct = (route.params && route.params.product) ? route.params.product : (deepProductId ? { id: deepProductId, product_id: deepProductId } : null);
   const [fetchedProduct, setFetchedProduct] = useState(null);
   const insets = useSafeAreaInsets();
   const favContext = useFavorites();
@@ -443,11 +444,12 @@ const ProductDetailsScreen = () => {
   const handleShareProduct = async () => {
     try {
       const playStoreUrl = 'https://play.google.com/store/apps/details?id=com.earn24.app';
-      const message = `🛍️ Check out ${product.name || 'this product'} on EARN24!\n💰 Special Price: ₹${sellingPrice.toFixed(2)}\n\n📲 Order now on EARN24 App:\n${playStoreUrl}\n\n(Install the EARN24 app to order this product & earn instant cashback)`;
+      const shareUrl = `https://newapi.earn24.in/share/product/${currentProductId}`;
+      const message = `🛍️ Check out ${product.name || 'this product'} on EARN24!\n💰 Special Price: ₹${sellingPrice.toFixed(2)}\n\n📲 Order now on EARN24 App:\n${shareUrl}\n\n(Install the EARN24 app to order this product & earn instant cashback)`;
       await Share.share({
         title: product.name || 'EARN24 Product',
         message: message,
-        url: playStoreUrl,
+        url: shareUrl,
       });
     } catch (error) {
       console.error('Share error:', error);
