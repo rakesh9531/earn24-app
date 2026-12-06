@@ -707,6 +707,7 @@ import { orderService } from '../services/orderService';
 import { settingsService } from '../services/settingsService';
 import { paymentService } from '../services/paymentService';
 import { walletService } from '../services/walletService';
+import { formatAddressLines } from '../services/addressService';
 
 const OrderSummaryScreen = () => {
   const navigation = useNavigation();
@@ -893,12 +894,24 @@ const OrderSummaryScreen = () => {
         
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Shipping to</Text>
-          <View style={styles.addressCard}>
-            <Text style={styles.addressName}>{selectedAddress.fullName}</Text>
-            <Text style={styles.addressText}>
-                {`${selectedAddress.addressLine1}, ${selectedAddress.city}, ${selectedAddress.state} - ${selectedAddress.pincode}`}
-            </Text>
-          </View>
+          {(() => {
+            const { streetLine, landmarkLine, cityStatePinLine, alternatePhone } = formatAddressLines(selectedAddress);
+            return (
+              <View style={styles.addressCard}>
+                <Text style={styles.addressName}>{selectedAddress.fullName}</Text>
+                {streetLine ? <Text style={styles.addressText}>{streetLine}</Text> : null}
+                {landmarkLine ? <Text style={styles.addressText}>{landmarkLine}</Text> : null}
+                {cityStatePinLine ? <Text style={styles.addressText}>{cityStatePinLine}</Text> : null}
+                {(selectedAddress.mobileNumber || alternatePhone) ? (
+                  <Text style={styles.addressText}>
+                    {selectedAddress.mobileNumber ? `Mobile: ${selectedAddress.mobileNumber}` : ''}
+                    {selectedAddress.mobileNumber && alternatePhone ? ' | ' : ''}
+                    {alternatePhone ? `Alt: ${alternatePhone}` : ''}
+                  </Text>
+                ) : null}
+              </View>
+            );
+          })()}
         </View>
 
         <View style={styles.section}>

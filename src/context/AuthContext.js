@@ -226,6 +226,7 @@
 import React, { createContext, useState, useEffect, useContext } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setAuthToken } from '../components/api';
+import { clearPendingReferralCode } from '../services/referralService';
 
 const TOKEN_KEY = 'user_token';
 const USER_KEY = 'user_data';
@@ -264,7 +265,8 @@ export const AuthProvider = ({ children }) => {
         try {
             await Promise.all([
                 AsyncStorage.setItem(TOKEN_KEY, userToken),
-                AsyncStorage.setItem(USER_KEY, JSON.stringify(userData))
+                AsyncStorage.setItem(USER_KEY, JSON.stringify(userData)),
+                clearPendingReferralCode(),
             ]);
 
             setAuthToken(userToken);

@@ -55,6 +55,29 @@ const setDefaultAddress = async (addressId) => {
   }
 };
 
+/**
+ * Formats an address object into readable street, landmark, city/state/pincode, and alternate phone strings.
+ */
+export const formatAddressLines = (addr) => {
+  if (!addr) {
+    return { streetLine: '', landmarkLine: '', cityStatePinLine: '', alternatePhone: '' };
+  }
+  const line1 = (addr.addressLine1 || addr.address_line_1 || '').toString().trim();
+  const line2 = (addr.addressLine2 || addr.address_line_2 || '').toString().trim();
+  const landmark = (addr.landmark || '').toString().trim();
+  const city = (addr.city || '').toString().trim();
+  const state = (addr.state || '').toString().trim();
+  const pincode = (addr.pincode || '').toString().trim();
+  const alternatePhone = (addr.alternatePhone || addr.alternate_phone || '').toString().trim();
+
+  const streetLine = [line1, line2].filter(Boolean).join(', ');
+  const landmarkLine = landmark ? `Landmark: ${landmark}` : '';
+  const cityState = [city, state].filter(Boolean).join(', ');
+  const cityStatePinLine = pincode ? (cityState ? `${cityState} - ${pincode}` : pincode) : cityState;
+
+  return { streetLine, landmarkLine, cityStatePinLine, alternatePhone };
+};
+
 export const addressService = {
   getAddresses,
   addAddress,

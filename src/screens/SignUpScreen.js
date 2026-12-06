@@ -6,6 +6,11 @@ import {
 import Icon from 'react-native-vector-icons/Ionicons';
 import { authService } from '../services/authService';
 import { useAlert } from '../components/CustomAlert';
+import {
+  extractReferralCodeFromString,
+  getPendingReferralCode,
+  savePendingReferralCode,
+} from '../services/referralService';
 
 // Custom Input Component matching Login Screen
 const CustomTextInput = ({ label, iconName, isPassword, editable = true, ...props }) => {
@@ -49,7 +54,7 @@ const CustomCheckbox = ({ label, isChecked, onCheck, disabled = false }) => (
   </TouchableOpacity>
 );
 
-const SignUpScreen = ({ navigation }) => {
+const SignUpScreen = ({ navigation, route }) => {
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -69,6 +74,34 @@ const SignUpScreen = ({ navigation }) => {
   const [isTermsAccepted, setIsTermsAccepted] = useState(false);
 
   const { showAlert, AlertModal } = useAlert();
+
+  useEffect(() => {
+    let isMounted = true;
+    const applyReferralCodeIfAvailable = async () => {
+      const paramCode =
+        route?.params?.referralCode ||
+        route?.params?.ref ||
+        extractReferralCodeFromString(route?.params?.url || '');
+      if (paramCode) {
+        const saved = await savePendingReferralCode(paramCode);
+        if (isMounted && saved) {
+          setIsDefaultSponsor(false);
+          setReferralCode(saved);
+        }
+        return;
+      }
+
+      const pendingCode = await getPendingReferralCode();
+      if (isMounted && pendingCode) {
+        setReferralCode((current) => current || pendingCode);
+      }
+    };
+
+    applyReferralCodeIfAvailable();
+    return () => {
+      isMounted = false;
+    };
+  }, [route?.params?.referralCode, route?.params?.ref, route?.params?.url]);
 
   useEffect(() => {
     if (isDefaultSponsor) {

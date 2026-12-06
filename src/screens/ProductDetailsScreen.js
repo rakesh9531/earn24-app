@@ -305,9 +305,9 @@ const ProductDetailsScreen = () => {
     ...fetchedProduct,
     seller_name: resolvedSeller,
     merchant_business_name: resolvedSeller,
-    variants: (Array.isArray(fetchedProduct.variants) && fetchedProduct.variants.length > 0)
+    variants: Array.isArray(fetchedProduct.variants)
       ? fetchedProduct.variants
-      : (Array.isArray(rawProduct?.variants) && rawProduct.variants.length > 0 ? rawProduct.variants : (fetchedProduct?.variants || rawProduct?.variants || []))
+      : (Array.isArray(rawProduct?.variants) ? rawProduct.variants : [])
   } : {
     ...(rawProduct || {}),
     seller_name: resolvedSeller,
@@ -380,6 +380,16 @@ const ProductDetailsScreen = () => {
   // --- DERIVED VALUES ---
   const sellingPrice = selectedVariant && selectedVariant.price ? parseFloat(selectedVariant.price) : parseFloat(product.selling_price || 0);
   const mrp = selectedVariant && selectedVariant.mrp ? parseFloat(selectedVariant.mrp) : parseFloat(product.mrp || 0);
+  const basePrice = parseFloat(product.selling_price || 0);
+  const baseBv = Math.max(0, parseFloat(product.bv_earned || 0));
+  const hasVariantBv = selectedVariant && selectedVariant.bv_earned !== undefined && selectedVariant.bv_earned !== null && selectedVariant.bv_earned !== '';
+  const activeBv = selectedVariant
+    ? (hasVariantBv
+        ? Math.max(0, parseFloat(selectedVariant.bv_earned || 0))
+        : (basePrice > 0 && sellingPrice > 0
+            ? Math.max(0, (sellingPrice / basePrice) * baseBv)
+            : baseBv))
+    : baseBv;
   const discount = mrp > sellingPrice ? Math.round(((mrp - sellingPrice) / mrp) * 100) : 0;
   const activeStock = selectedVariant && selectedVariant.stock_quantity !== undefined ? selectedVariant.stock_quantity : (product.quantity || product.stock_quantity || 0);
   const serverUrl = 'https://newapi.earn24.in';
@@ -530,6 +540,13 @@ const ProductDetailsScreen = () => {
 
         if (res && res.status && res.data) {
           setFetchedProduct(res.data);
+          setSelectedVariant((prevSelected) => {
+            if (!prevSelected || !Array.isArray(res.data.variants)) return prevSelected;
+            const refreshed = res.data.variants.find(
+              (v) => (prevSelected.id && v.id === prevSelected.id) || (Boolean(prevSelected.sku) && v.sku === prevSelected.sku)
+            );
+            return refreshed || null;
+          });
           recordProductView({
             ...product,
             ...res.data,
@@ -537,7 +554,7 @@ const ProductDetailsScreen = () => {
             product_id: currentProductId,
             offer_id: currentOfferId || res.data.offer_id || res.data.seller_product_id,
             seller_product_id: currentOfferId || res.data.seller_product_id || res.data.offer_id,
-            variants: (Array.isArray(res.data.variants) && res.data.variants.length > 0) ? res.data.variants : (product.variants || []),
+            variants: Array.isArray(res.data.variants) ? res.data.variants : (product.variants || []),
           });
         }
       } catch (e) {
@@ -795,7 +812,13 @@ const ProductDetailsScreen = () => {
 
                 {/* Variant Chips */}
                 {variantsList.map((v, idx) => {
-                  const isSelected = selectedVariant && (selectedVariant.id === v.id || selectedVariant.sku === v.sku);
+                  const isSelected = Boolean(
+                    selectedVariant && (
+                      (selectedVariant.id && selectedVariant.id === v.id) ||
+                      (Boolean(selectedVariant.sku) && selectedVariant.sku === v.sku) ||
+                      selectedVariant === v
+                    )
+                  );
                   const rawImg = v.variant_image_url || product.main_image_url;
                   const vImgUrl = rawImg ? (rawImg.startsWith('http') ? rawImg : `${serverUrl}${rawImg}`) : null;
                   const vTitleDisplay = v.title || v.variant_name || [v.color, v.size].filter(Boolean).join(' / ') || `Option ${idx + 1}`;
@@ -855,7 +878,7 @@ const ProductDetailsScreen = () => {
             </View>
           </View>
           <Text style={styles.bvText}>
-            You will earn {Math.max(0, parseFloat(product.bv_earned || 0)).toFixed(2)} BV on this purchase
+            You will earn {activeBv.toFixed(2)} BV on this purchase
           </Text>
 
           {/* --- SELLER & RETURN POLICY TRUST CARD --- */}

@@ -1226,6 +1226,9 @@ export const CartProvider = ({ children }) => {
         main_image_url: selectedVariant && selectedVariant.variant_image_url ? selectedVariant.variant_image_url : (product.main_image_url || ''),
         selling_price: selectedVariant && selectedVariant.price ? selectedVariant.price : (product.selling_price || 0),
         mrp: selectedVariant && selectedVariant.mrp ? selectedVariant.mrp : (product.mrp || 0),
+        bv_earned: selectedVariant && selectedVariant.bv_earned !== undefined && selectedVariant.bv_earned !== null
+          ? selectedVariant.bv_earned
+          : (product.bv_earned || 0),
         quantity: quantity,
         is_available: true,
       };

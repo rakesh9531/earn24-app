@@ -2,6 +2,7 @@ import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, SafeAreaView, ScrollView, ActivityIndicator, Image, TouchableOpacity, Alert, Modal, TextInput } from 'react-native';
 import { useRoute, useFocusEffect, useNavigation } from '@react-navigation/native';
 import { orderService } from '../services/orderService';
+import { formatAddressLines } from '../services/addressService';
 import { useAuth } from '../context/AuthContext';
 import { useAlert } from '../components/CustomAlert';
 import { Linking } from 'react-native';
@@ -910,14 +911,19 @@ const OrderDetailsScreen = () => {
                 {/* --- SHIPPING ADDRESS --- */}
                 <View style={styles.section}>
                     <Text style={styles.sectionTitle}>Shipping Address</Text>
-                    {order.shippingAddress ? (
-                        <View style={styles.addressCard}>
-                            <Text style={styles.addressCustomerLabel}>Customer</Text>
-                            <Text style={styles.addressName}>{order.customerName || order.shippingAddress.fullName || order.customer_name || 'Customer'}</Text>
-                            <Text style={styles.addressText}>{`${order.shippingAddress.addressLine1 || ''}${order.shippingAddress.addressLine2 ? ', ' + order.shippingAddress.addressLine2 : ''}`}</Text>
-                            <Text style={styles.addressText}>{`${order.shippingAddress.city || ''}, ${order.shippingAddress.state || ''} - ${order.shippingAddress.pincode || ''}`}</Text>
-                        </View>
-                    ) : (
+                    {order.shippingAddress ? (() => {
+                        const { streetLine, landmarkLine, cityStatePinLine, alternatePhone } = formatAddressLines(order.shippingAddress);
+                        return (
+                            <View style={styles.addressCard}>
+                                <Text style={styles.addressCustomerLabel}>Customer</Text>
+                                <Text style={styles.addressName}>{order.customerName || order.shippingAddress.fullName || order.customer_name || 'Customer'}</Text>
+                                {streetLine ? <Text style={styles.addressText}>{streetLine}</Text> : null}
+                                {landmarkLine ? <Text style={styles.addressText}>{landmarkLine}</Text> : null}
+                                {cityStatePinLine ? <Text style={styles.addressText}>{cityStatePinLine}</Text> : null}
+                                {alternatePhone ? <Text style={styles.addressText}>{`Alt Mobile: ${alternatePhone}`}</Text> : null}
+                            </View>
+                        );
+                    })() : (
                         <View style={styles.addressCard}>
                             <Text style={styles.addressText}>Address details not available</Text>
                         </View>

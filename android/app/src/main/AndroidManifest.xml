@@ -32,7 +32,14 @@
             <category android:name="android.intent.category.DEFAULT" />
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" android:host="newapi.earn24.in" android:pathPrefix="/share/product" />
+            <data android:scheme="https" android:host="newapi.earn24.in" android:pathPrefix="/ref" />
+            <data android:scheme="https" android:host="newapi.earn24.in" android:pathPrefix="/invite" />
+            <data android:scheme="https" android:host="newapi.earn24.in" android:pathPrefix="/share/referral" />
+            <data android:scheme="https" android:host="newapi.earn24.in" android:pathPrefix="/signup" />
             <data android:scheme="https" android:host="earn24.in" android:pathPrefix="/product" />
+            <data android:scheme="https" android:host="earn24.in" android:pathPrefix="/ref" />
+            <data android:scheme="https" android:host="earn24.in" android:pathPrefix="/invite" />
+            <data android:scheme="https" android:host="earn24.in" android:pathPrefix="/signup" />
         </intent-filter>
       </activity>
     </application>

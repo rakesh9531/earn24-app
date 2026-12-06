@@ -167,7 +167,7 @@
 import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, SafeAreaView, FlatList, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
-import { addressService } from '../services/addressService';
+import { addressService, formatAddressLines } from '../services/addressService';
 import { cartService } from '../services/cartService';
 import { useAuth } from '../context/AuthContext';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -189,6 +189,8 @@ const AddressCard = ({ address, onSelect, isSelecting, isAnySelecting, mode }) =
         );
     };
 
+    const { streetLine, landmarkLine, cityStatePinLine, alternatePhone } = formatAddressLines(address);
+
     return (
         <View style={styles.addressCard}>
             <View style={styles.addressHeader}>
@@ -197,8 +199,12 @@ const AddressCard = ({ address, onSelect, isSelecting, isAnySelecting, mode }) =
                 {address.isDefault ? <View style={styles.defaultTag}><Text style={styles.defaultTagText}>DEFAULT</Text></View> : null}
             </View>
             <Text style={styles.addressName}>{address.fullName}</Text>
-            <Text style={styles.addressText}>{`${address.addressLine1}, ${address.city}, ${address.state} - ${address.pincode}`}</Text>
-            <Text style={styles.addressText}>Mobile: {address.mobileNumber}</Text>
+            {streetLine ? <Text style={styles.addressText}>{streetLine}</Text> : null}
+            {landmarkLine ? <Text style={styles.addressText}>{landmarkLine}</Text> : null}
+            {cityStatePinLine ? <Text style={styles.addressText}>{cityStatePinLine}</Text> : null}
+            <Text style={styles.addressText}>
+                Mobile: {address.mobileNumber}{alternatePhone ? ` | Alt: ${alternatePhone}` : ''}
+            </Text>
 
             <View style={styles.addressActions}>
                 <TouchableOpacity style={styles.actionButton} onPress={handleEdit}>
