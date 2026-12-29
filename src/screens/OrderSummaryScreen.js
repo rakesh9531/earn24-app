@@ -684,7 +684,7 @@
 
 
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -695,18 +695,21 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { useRoute, useNavigation } from '@react-navigation/native';
+import { useRoute, useNavigation, useFocusEffect } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/Ionicons';
 
 // Contexts
-import { useCart } from '../context/CartContext';
+import { useCart, computeDeliveryIncentive } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import DeliveryIncentiveBanner from '../components/DeliveryIncentiveBanner';
+import StockAdjustmentModal from '../components/StockAdjustmentModal';
 
 // Services
 import { orderService } from '../services/orderService';
 import { settingsService } from '../services/settingsService';
 import { paymentService } from '../services/paymentService';
 import { walletService } from '../services/walletService';
+import { cartService } from '../services/cartService';
 import { formatAddressLines } from '../services/addressService';
 
 const OrderSummaryScreen = () => {
@@ -714,8 +717,41 @@ const OrderSummaryScreen = () => {
   const route = useRoute();
   const { selectedAddress, finalCartItems } = route.params;
 
-  const { removeOrderedItems } = useCart();
+  const { removeOrderedItems, adjustCartForStockIssues, refreshCart } = useCart();
   const { user } = useAuth();
+  const [liveCartItems, setLiveCartItems] = useState(Array.isArray(finalCartItems) ? finalCartItems : []);
+  const [stockIssues, setStockIssues] = useState([]);
+  const [isStockModalVisible, setIsStockModalVisible] = useState(false);
+  const [isAdjustingStock, setIsAdjustingStock] = useState(false);
+
+  useEffect(() => {
+    setLiveCartItems(Array.isArray(finalCartItems) ? finalCartItems : []);
+  }, [finalCartItems]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      const syncLivePrices = async () => {
+        if (!selectedAddress?.pincode || !Array.isArray(finalCartItems) || finalCartItems.length === 0) return;
+        try {
+          const res = await cartService.validateForCheckout(selectedAddress.pincode, finalCartItems);
+          if (active && res?.status && Array.isArray(res.data)) {
+            const available = res.data.filter((item) => item.is_available);
+            if (available.length > 0) {
+              setLiveCartItems(available);
+            }
+          }
+          refreshCart?.();
+        } catch (e) {
+          console.warn('OrderSummary live price sync skipped:', e?.message);
+        }
+      };
+      syncLivePrices();
+      return () => {
+        active = false;
+      };
+    }, [selectedAddress?.pincode, finalCartItems, refreshCart])
+  );
   
   const [isLoading, setIsLoading] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('COD');
@@ -760,12 +796,12 @@ const OrderSummaryScreen = () => {
     fetchData();
   }, []);
 
-  // --- 2. Calculate Totals based on finalCartItems ---
+  // --- 2. Calculate Totals based on liveCartItems ---
   const { subtotal, totalBvInCart, cartItemIds } = useMemo(() => {
     let st = 0;
     let bv = 0;
     let ids = [];
-    finalCartItems.forEach(item => {
+    liveCartItems.forEach(item => {
       st += parseFloat(item.selling_price) * item.quantity;
       bv += parseFloat(item.bv_earned || 0) * item.quantity;
       const itemId = item.cart_item_id || item.id;
@@ -774,7 +810,7 @@ const OrderSummaryScreen = () => {
       }
     });
     return { subtotal: st, totalBvInCart: bv, cartItemIds: ids };
-  }, [finalCartItems]);
+  }, [liveCartItems]);
 
   const { deliveryFee, totalAmount } = useMemo(() => {
     if (!deliverySettings) return { deliveryFee: 0, totalAmount: subtotal };
@@ -784,18 +820,10 @@ const OrderSummaryScreen = () => {
     return { deliveryFee: fee, totalAmount: subtotal + fee };
   }, [subtotal, totalBvInCart, deliverySettings]);
 
-  const deliveryIncentive = useMemo(() => {
-    if (!deliverySettings || deliverySettings.special !== 0 || subtotal === 0) {
-      return null;
-    }
-    const bvNeeded = deliverySettings.threshold - totalBvInCart;
-    if (bvNeeded <= 0) return null;
-    
-    return {
-      bvNeeded,
-      progress: Math.min((totalBvInCart / deliverySettings.threshold) * 100, 100),
-    };
-  }, [totalBvInCart, subtotal, deliverySettings]);
+  const deliveryIncentive = useMemo(
+    () => computeDeliveryIncentive(subtotal, totalBvInCart, deliverySettings),
+    [subtotal, totalBvInCart, deliverySettings]
+  );
 
   // PayU Helper
   const generatePayUForm = (action, params) => {
@@ -870,9 +898,67 @@ const OrderSummaryScreen = () => {
 
     } catch (error) {
       console.error("Order Logic Error:", error);
+      setIsLoading(false);
+      if (error?.code === 'INSUFFICIENT_STOCK' && Array.isArray(error?.stockIssues) && error.stockIssues.length > 0) {
+        setStockIssues(error.stockIssues);
+        setIsStockModalVisible(true);
+        return;
+      }
       Alert.alert('Order Error', error.message || 'An unexpected error occurred.');
     } finally {
       if (paymentMethod !== 'ONLINE') setIsLoading(false);
+    }
+  };
+
+  const handleAdjustAndProceed = async () => {
+    setIsAdjustingStock(true);
+    try {
+      const issueMap = new Map();
+      stockIssues.forEach((issue) => {
+        if (issue.cart_item_id !== null && issue.cart_item_id !== undefined) {
+          issueMap.set(Number(issue.cart_item_id), issue);
+        }
+      });
+
+      await adjustCartForStockIssues(stockIssues);
+
+      let updatedItems = liveCartItems
+        .map((item) => {
+          const itemId = Number(item.cart_item_id || item.id);
+          const issue = issueMap.get(itemId);
+          if (!issue) return item;
+          const avail = Math.max(0, Math.floor(Number(issue.available_stock) || 0));
+          if (avail <= 0) return null;
+          return { ...item, quantity: avail, stock_quantity: avail };
+        })
+        .filter(Boolean);
+
+      if (updatedItems.length > 0 && selectedAddress?.pincode) {
+        const res = await cartService.validateForCheckout(selectedAddress.pincode, updatedItems).catch(() => null);
+        if (res?.status && Array.isArray(res.data)) {
+          const available = res.data.filter((it) => it.is_available && (it.stock_quantity === undefined || Number(it.stock_quantity) > 0));
+          if (available.length > 0) {
+            updatedItems = available;
+          }
+        }
+      }
+
+      setLiveCartItems(updatedItems);
+      setIsStockModalVisible(false);
+
+      if (updatedItems.length === 0) {
+        Alert.alert('Out of Stock', 'All selected items are currently out of stock and were removed from your basket.');
+        navigation.navigate('Cart');
+      } else {
+        Alert.alert(
+          'Quantities Adjusted',
+          'Your order items have been updated to match available stock. Please review the updated total and proceed.'
+        );
+      }
+    } catch (err) {
+      Alert.alert('Error', err?.message || 'Failed to adjust item quantities.');
+    } finally {
+      setIsAdjustingStock(false);
     }
   };
 
@@ -915,8 +1001,8 @@ const OrderSummaryScreen = () => {
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Items ({finalCartItems.length})</Text>
-          {finalCartItems.map(item => (
+          <Text style={styles.sectionTitle}>Items ({liveCartItems.length})</Text>
+          {liveCartItems.map(item => (
             <View key={item.cart_item_id} style={styles.itemRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.itemName}>{item.name} <Text style={styles.itemQuantity}>(x{item.quantity})</Text></Text>
@@ -968,29 +1054,7 @@ const OrderSummaryScreen = () => {
       </ScrollView>
 
       <View style={styles.summaryContainer}>
-        {deliveryIncentive && (
-          <View style={styles.incentiveContainer}>
-            <View style={styles.incentiveTextRow}>
-              <Icon name="gift-outline" size={16} color="#0CA201" />
-              <Text style={styles.incentiveText}>
-                Add <Text style={{ fontWeight: 'bold' }}>{deliveryIncentive.bvNeeded.toFixed(2)} BV</Text> more for <Text style={{ fontWeight: 'bold' }}>FREE Delivery</Text>
-              </Text>
-            </View>
-            <View style={styles.progressBarBg}>
-              <View style={[styles.progressBarFill, { width: `${deliveryIncentive.progress}%` }]} />
-            </View>
-          </View>
-        )}
-        {subtotal > 0 && deliveryFee === 0 && (
-            <View style={[styles.incentiveContainer, { borderColor: '#0CA201' }]}>
-                <View style={styles.incentiveTextRow}>
-                <Icon name="checkmark-circle" size={18} color="#0CA201" />
-                <Text style={[styles.incentiveText, { color: '#0CA201', fontWeight: 'bold' }]}>
-                    Congratulations! You've unlocked FREE Delivery.
-                </Text>
-                </View>
-            </View>
-        )}
+        <DeliveryIncentiveBanner incentive={deliveryIncentive} />
         <View style={styles.summaryRow}>
           <Text style={styles.summaryLabel}>Subtotal</Text>
           <Text style={styles.summaryValue}>₹{subtotal.toFixed(2)}</Text>
@@ -1014,6 +1078,13 @@ const OrderSummaryScreen = () => {
           </Text>}
         </TouchableOpacity>
       </View>
+      <StockAdjustmentModal
+        visible={isStockModalVisible}
+        stockIssues={stockIssues}
+        isAdjusting={isAdjustingStock}
+        onCancel={() => setIsStockModalVisible(false)}
+        onAdjustAndProceed={handleAdjustAndProceed}
+      />
     </SafeAreaView>
   );
 };

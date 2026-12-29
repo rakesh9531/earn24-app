@@ -725,10 +725,17 @@
 
 
 
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, SafeAreaView, FlatList, Image, TouchableOpacity, ActivityIndicator, Platform, Alert } from 'react-native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useCart } from '../context/CartContext';
+import { usePincode } from '../context/PincodeContext';
 import { useAlert } from '../components/CustomAlert';
+import DeliveryIncentiveBanner from '../components/DeliveryIncentiveBanner';
+import StockAdjustmentModal from '../components/StockAdjustmentModal';
+import { cartService } from '../services/cartService';
+import { productService } from '../services/productService';
+import { resolveItemStock, getLowStockMeta } from '../utils/stockUtils';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -761,6 +768,7 @@ const FONTS = {
 // === CartItem Component (Redesigned for Clarity)        ===
 // ==========================================================
 const CartItem = ({ item, onRequireAlert }) => {
+    const navigation = useNavigation();
     const {
         updateQuantity,
         removeFromCart,
@@ -771,8 +779,46 @@ const CartItem = ({ item, onRequireAlert }) => {
     const isAvailable = item.is_available;
     const isSelected = !!selectedItemIds[item.cart_item_id];
     const minQuantity = parseInt(item.minimum_order_quantity || item.min_order_quantity || 1);
+    const { hasStockInfo, stockCount } = resolveItemStock(item);
+    const lowStockMeta = getLowStockMeta(hasStockInfo, stockCount);
+    const canIncrease = isAvailable && (!hasStockInfo || (stockCount > 0 && item.quantity < stockCount));
+    const [isOpeningProduct, setIsOpeningProduct] = useState(false);
 
     const imageUrl = item.main_image_url ? `https://newapi.earn24.in${item.main_image_url}` : 'https://via.placeholder.com/150';
+
+    const handleOpenProduct = async () => {
+        if (isOpeningProduct) return;
+        const pid = item.product_id;
+        const offerId = item.offer_id || item.seller_product_id;
+        if (!pid && !offerId) return;
+
+        if (pid) {
+            navigation.navigate('ProductDetails', {
+                product: {
+                    ...item,
+                    id: pid,
+                    product_id: pid,
+                    offer_id: offerId,
+                    seller_product_id: offerId,
+                },
+            });
+            return;
+        }
+
+        setIsOpeningProduct(true);
+        try {
+            const res = await productService.getProductById(offerId, true);
+            if (res?.status && res?.data) {
+                navigation.navigate('ProductDetails', { product: res.data });
+            } else {
+                Alert.alert('Unavailable', res?.message || 'Product details could not be loaded.');
+            }
+        } catch (err) {
+            Alert.alert('Error', 'Could not open product details.');
+        } finally {
+            setIsOpeningProduct(false);
+        }
+    };
 
     const handleDecrease = () => {
         if (!isAvailable) return;
@@ -797,7 +843,7 @@ const CartItem = ({ item, onRequireAlert }) => {
     };
 
     const handleIncrease = () => {
-        if (!isAvailable) return;
+        if (!canIncrease) return;
         updateQuantity(item.cart_item_id, item.quantity + 1);
     };
 
@@ -815,10 +861,21 @@ const CartItem = ({ item, onRequireAlert }) => {
                 />
             </TouchableOpacity>
 
-            <Image source={{ uri: imageUrl }} style={styles.itemImage} />
+            <TouchableOpacity
+                onPress={handleOpenProduct}
+                activeOpacity={0.75}
+                disabled={isOpeningProduct}
+            >
+                <Image source={{ uri: imageUrl }} style={styles.itemImage} />
+            </TouchableOpacity>
 
             <View style={styles.itemDetails}>
-                <View style={styles.itemInfo}>
+                <TouchableOpacity
+                    style={styles.itemInfo}
+                    onPress={handleOpenProduct}
+                    activeOpacity={0.7}
+                    disabled={isOpeningProduct}
+                >
                     <Text style={styles.itemName} numberOfLines={1}>{item.name}</Text>
                     <Text style={styles.itemBrand}>{item.brand_name}</Text>
                     {minQuantity > 1 && (
@@ -826,12 +883,17 @@ const CartItem = ({ item, onRequireAlert }) => {
                             Min Order Qty: {minQuantity}
                         </Text>
                     )}
+                    {lowStockMeta && (
+                        <Text style={{ fontSize: 11.5, color: lowStockMeta.color, fontWeight: '700', marginTop: 2 }}>
+                            {lowStockMeta.text}
+                        </Text>
+                    )}
                     {isAvailable &&
                         <Text style={styles.bvText}>
                             Earn {(parseFloat(item.bv_earned || 0) * item.quantity).toFixed(2)} BV
                         </Text>
                     }
-                </View>
+                </TouchableOpacity>
 
                 {isAvailable ? (
                     <View style={styles.itemActions}>
@@ -841,8 +903,8 @@ const CartItem = ({ item, onRequireAlert }) => {
                                 <Icon name="remove-circle" size={30} color={COLORS.danger} />
                             </TouchableOpacity>
                             <Text style={styles.quantityText}>{item.quantity}</Text>
-                            <TouchableOpacity onPress={handleIncrease} style={styles.quantityButton}>
-                                <Icon name="add-circle" size={30} color={COLORS.primary} />
+                            <TouchableOpacity onPress={handleIncrease} disabled={!canIncrease} style={styles.quantityButton}>
+                                <Icon name="add-circle" size={30} color={canIncrease ? COLORS.primary : '#CBD5E1'} />
                             </TouchableOpacity>
                         </View>
                     </View>
@@ -866,6 +928,7 @@ const CartItem = ({ item, onRequireAlert }) => {
 const CartScreen = ({ navigation }) => {
     const insets = useSafeAreaInsets();
     const { showAlert, AlertModal } = useAlert();
+    const { pincode } = usePincode();
     const {
         cartItems,
         subtotal,
@@ -873,11 +936,89 @@ const CartScreen = ({ navigation }) => {
         isLoading,
         clearCart,
         selectedItemsForCheckout,
+        availableItemsCount,
+        areAllAvailableSelected,
+        toggleSelectAll,
         deliveryFee,
-        totalAmount
+        totalAmount,
+        deliveryIncentive,
+        adjustCartForStockIssues,
+        refreshCart
     } = useCart();
 
-    const isCheckoutDisabled = selectedItemsForCheckout.length === 0;
+    const [isSyncingCheckout, setIsSyncingCheckout] = useState(false);
+    const [stockIssues, setStockIssues] = useState([]);
+    const [isStockModalVisible, setIsStockModalVisible] = useState(false);
+    const [isAdjustingStock, setIsAdjustingStock] = useState(false);
+    const isCheckoutDisabled = selectedItemsForCheckout.length === 0 || isSyncingCheckout;
+
+    useFocusEffect(
+        useCallback(() => {
+            refreshCart?.();
+        }, [refreshCart])
+    );
+
+    const handleCheckoutPress = async () => {
+        if (isCheckoutDisabled) return;
+        setIsSyncingCheckout(true);
+        try {
+            const latestCart = await refreshCart?.();
+            let itemsToPass = selectedItemsForCheckout;
+            const selectedIdSet = new Set(selectedItemsForCheckout.map(it => it.cart_item_id));
+            if (Array.isArray(latestCart)) {
+                const freshSelected = latestCart.filter(it => selectedIdSet.has(it.cart_item_id) && it.is_available);
+                if (freshSelected.length > 0) {
+                    itemsToPass = freshSelected;
+                }
+            }
+
+            const validationRes = await cartService.validateForCheckout(pincode || 'ALL', itemsToPass).catch(() => null);
+            if (validationRes?.status && Array.isArray(validationRes?.stockIssues) && validationRes.stockIssues.length > 0) {
+                setStockIssues(validationRes.stockIssues);
+                setIsStockModalVisible(true);
+                return;
+            }
+
+            if (validationRes?.status && Array.isArray(validationRes?.data)) {
+                const availValidated = validationRes.data.filter(it => it.is_available);
+                if (availValidated.length > 0) {
+                    itemsToPass = availValidated;
+                }
+            }
+
+            navigation.navigate('AddressList', { itemsForCheckout: itemsToPass });
+        } finally {
+            setIsSyncingCheckout(false);
+        }
+    };
+
+    const handleAdjustAndProceed = async () => {
+        setIsAdjustingStock(true);
+        try {
+            const issueIdsToRemove = new Set(
+                stockIssues.filter(it => Number(it.available_stock) <= 0).map(it => it.cart_item_id)
+            );
+            const selectedIdSet = new Set(selectedItemsForCheckout.map(it => it.cart_item_id));
+            const refreshedCart = await adjustCartForStockIssues(stockIssues);
+            setIsStockModalVisible(false);
+
+            const nextSelected = Array.isArray(refreshedCart)
+                ? refreshedCart.filter(
+                    it => selectedIdSet.has(it.cart_item_id) && !issueIdsToRemove.has(it.cart_item_id) && it.is_available
+                )
+                : [];
+
+            if (nextSelected.length > 0) {
+                navigation.navigate('AddressList', { itemsForCheckout: nextSelected });
+            } else {
+                showAlert('info', 'Basket Updated', 'Out-of-stock items were removed from your basket.');
+            }
+        } catch (err) {
+            Alert.alert('Adjustment Error', err?.message || 'Could not adjust cart quantities.');
+        } finally {
+            setIsAdjustingStock(false);
+        }
+    };
 
     const handleCartItemAlert = ({ type, title, message, options }) => {
         showAlert(type, title, message, options);
@@ -903,17 +1044,40 @@ const CartScreen = ({ navigation }) => {
                 renderItem={({ item }) => <CartItem item={item} onRequireAlert={handleCartItemAlert} />}
                 keyExtractor={item => item.cart_item_id.toString()}
                 ListHeaderComponent={() => (
-                    <View style={styles.headerContainer}>
-                        <Text style={FONTS.h1}>My Basket</Text>
-                        {cartItems.length > 0 && (
-                            <TouchableOpacity onPress={() => {
-                                showAlert('confirm', 'Clear Basket?', 'Are you sure you want to remove all items from your basket?', {
-                                    confirmText: 'Clear All',
-                                    cancelText: 'Cancel',
-                                    onConfirm: clearCart
-                                });
-                            }}>
-                                <Text style={styles.clearButtonText}>Clear All</Text>
+                    <View>
+                        <View style={styles.headerContainer}>
+                            <Text style={FONTS.h1}>My Basket</Text>
+                            {cartItems.length > 0 && (
+                                <TouchableOpacity onPress={() => {
+                                    showAlert('confirm', 'Clear Basket?', 'Are you sure you want to remove all items from your basket?', {
+                                        confirmText: 'Clear All',
+                                        cancelText: 'Cancel',
+                                        onConfirm: clearCart
+                                    });
+                                }}>
+                                    <Text style={styles.clearButtonText}>Clear All</Text>
+                                </TouchableOpacity>
+                            )}
+                        </View>
+                        {availableItemsCount > 0 && (
+                            <TouchableOpacity
+                                style={styles.selectAllBar}
+                                onPress={toggleSelectAll}
+                                activeOpacity={0.7}
+                            >
+                                <View style={styles.selectAllLeft}>
+                                    <Icon
+                                        name={areAllAvailableSelected ? 'checkbox' : 'square-outline'}
+                                        size={22}
+                                        color={areAllAvailableSelected ? COLORS.primary : COLORS.textLight}
+                                    />
+                                    <Text style={styles.selectAllText}>
+                                        {areAllAvailableSelected ? 'Deselect All' : 'Select All'}
+                                    </Text>
+                                </View>
+                                <Text style={styles.selectAllCount}>
+                                    {selectedItemsForCheckout.length}/{availableItemsCount} Selected
+                                </Text>
                             </TouchableOpacity>
                         )}
                     </View>
@@ -924,6 +1088,7 @@ const CartScreen = ({ navigation }) => {
             />
             {cartItems.length > 0 && (
                 <View style={[styles.summaryContainer, { paddingBottom: SIZES.padding + (Platform.OS === 'android' ? insets.bottom : 0) }]}>
+                    <DeliveryIncentiveBanner incentive={deliveryIncentive} />
                     <View style={styles.summaryRow}>
                         <Text style={styles.summaryLabel}>Subtotal (Selected Items)</Text>
                         <Text style={styles.summaryValue}>₹{subtotal.toFixed(2)}</Text>
@@ -932,26 +1097,35 @@ const CartScreen = ({ navigation }) => {
                         <Text style={styles.summaryLabel}>Delivery Fee</Text>
                         <Text style={styles.summaryValue}>₹{deliveryFee.toFixed(2)}</Text>
                     </View>
-                    <View style={styles.summaryRow}>
-                        <Text style={styles.summaryLabel}>Total Business Volume (BV)</Text>
-                        <Text style={styles.bvValue}>{totalBvInCart.toFixed(2)}</Text>
-                    </View>
                     <View style={styles.totalRow}>
                         <Text style={styles.totalLabel}>Total Amount</Text>
                         <Text style={styles.totalValue}>₹{totalAmount.toFixed(2)}</Text>
                     </View>
+                    <View style={[styles.summaryRow, styles.bvRowAfterTotal]}>
+                        <Text style={styles.summaryLabel}>Total Business Volume (BV)</Text>
+                        <Text style={styles.bvValue}>{totalBvInCart.toFixed(2)} BV</Text>
+                    </View>
                     <TouchableOpacity
                         style={[styles.checkoutButton, isCheckoutDisabled && styles.checkoutButtonDisabled]}
                         disabled={isCheckoutDisabled}
-                        onPress={() => navigation.navigate('AddressList', { itemsForCheckout: selectedItemsForCheckout })}
+                        onPress={handleCheckoutPress}
                     >
                         <Text style={styles.checkoutButtonText}>
-                            {isCheckoutDisabled ? 'Select Items to Proceed' : `Checkout (${selectedItemsForCheckout.length} items)`}
+                            {isSyncingCheckout
+                                ? 'Updating Prices...'
+                                : (selectedItemsForCheckout.length === 0 ? 'Select Items to Proceed' : `Checkout (${selectedItemsForCheckout.length} items)`)}
                         </Text>
                     </TouchableOpacity>
                 </View>
             )}
             <AlertModal />
+            <StockAdjustmentModal
+                visible={isStockModalVisible}
+                stockIssues={stockIssues}
+                isAdjusting={isAdjustingStock}
+                onCancel={() => setIsStockModalVisible(false)}
+                onAdjustAndProceed={handleAdjustAndProceed}
+            />
         </SafeAreaView>
     );
 };
@@ -976,6 +1150,23 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.background
     },
     clearButtonText: { color: COLORS.danger, fontSize: 14, fontWeight: '600' },
+    selectAllBar: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        backgroundColor: COLORS.surface,
+        marginHorizontal: SIZES.padding,
+        marginTop: 4,
+        marginBottom: 4,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        borderRadius: SIZES.radius - 2,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+    },
+    selectAllLeft: { flexDirection: 'row', alignItems: 'center' },
+    selectAllText: { fontSize: 14, fontWeight: '600', color: COLORS.text, marginLeft: 8 },
+    selectAllCount: { fontSize: 13, fontWeight: '600', color: COLORS.primary },
 
     itemCard: {
         flexDirection: 'row',
@@ -1075,9 +1266,13 @@ const styles = StyleSheet.create({
         borderTopWidth: 1,
         borderTopColor: COLORS.border,
         marginTop: 5,
+        marginBottom: 10,
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
+    },
+    bvRowAfterTotal: {
+        marginBottom: 4,
     },
     totalLabel: { ...FONTS.h1, fontSize: 18 },
     totalValue: { ...FONTS.h1, fontSize: 22, color: COLORS.primary },

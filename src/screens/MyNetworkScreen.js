@@ -276,28 +276,37 @@ const MyNetworkScreen = () => {
         refreshControl={<RefreshControl refreshing={isLoading} onRefresh={fetchInitialNetwork} colors={["#0CA201"]} />}
       >
         {nodes.length > 0 ? (
-          nodes.map((node, index) => {
-            // Determine if the node is the last child among its siblings in the flat list
-            let isLast = true;
-            for (let i = index + 1; i < nodes.length; i++) {
-              if (nodes[i].level === node.level) {
-                isLast = false;
-                break;
-              }
-              if (nodes[i].level < node.level) {
-                break;
-              }
-            }
-            return (
-              <TreeNode
-                key={node.id}
-                node={node}
-                level={node.level}
-                isLast={isLast}
-                onToggle={handleToggleNode}
-              />
-            );
-          })
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={true}
+            nestedScrollEnabled={true}
+            contentContainerStyle={styles.horizontalTreeContent}
+          >
+            <View style={styles.treeWrapper}>
+              {nodes.map((node, index) => {
+                // Determine if the node is the last child among its siblings in the flat list
+                let isLast = true;
+                for (let i = index + 1; i < nodes.length; i++) {
+                  if (nodes[i].level === node.level) {
+                    isLast = false;
+                    break;
+                  }
+                  if (nodes[i].level < node.level) {
+                    break;
+                  }
+                }
+                return (
+                  <TreeNode
+                    key={node.id}
+                    node={node}
+                    level={node.level}
+                    isLast={isLast}
+                    onToggle={handleToggleNode}
+                  />
+                );
+              })}
+            </View>
+          </ScrollView>
         ) : (
           !isLoading && <Text style={styles.emptyText}>You have no direct referrals yet.</Text>
         )}
@@ -310,6 +319,14 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#fff',
+  },
+  horizontalTreeContent: {
+    minWidth: '100%',
+    paddingRight: 24,
+    paddingBottom: 24,
+  },
+  treeWrapper: {
+    minWidth: '100%',
   },
   centered: {
     flex: 1,

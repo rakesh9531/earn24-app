@@ -31,7 +31,7 @@
  *   };
  */
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Modal,
   View,
@@ -230,7 +230,12 @@ export const useAlert = () => {
     isConfirm:   false,
   });
 
-  const showAlert = (type, title, message = '', options = {}) => {
+  // Keep latest config in a ref so AlertModal keeps a stable component identity
+  // across parent re-renders (e.g. OTP countdown ticks) instead of unmounting/blinking.
+  const latestConfigRef = useRef(alertConfig);
+  latestConfigRef.current = alertConfig;
+
+  const showAlert = useCallback((type, title, message = '', options = {}) => {
     setAlertConfig({
       visible:     true,
       type,
@@ -242,18 +247,18 @@ export const useAlert = () => {
       onCancel:    options.onCancel    || null,
       isConfirm:   type === 'confirm',
     });
-  };
+  }, []);
 
-  const dismissAlert = () => {
+  const dismissAlert = useCallback(() => {
     setAlertConfig(prev => ({ ...prev, visible: false }));
-  };
+  }, []);
 
-  const AlertModal = () => (
+  const AlertModal = useCallback(() => (
     <CustomAlertModal
-      {...alertConfig}
+      {...latestConfigRef.current}
       onDismiss={dismissAlert}
     />
-  );
+  ), [dismissAlert]);
 
   return { alertConfig, showAlert, AlertModal };
 };

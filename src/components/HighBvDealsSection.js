@@ -11,6 +11,7 @@ import {
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { resolveItemStock, getLowStockMeta } from '../utils/stockUtils';
 
 const HighBvCard = memo(({ item, onPress, onAddToCart, isAdding }) => {
   if (!item) return null;
@@ -27,6 +28,9 @@ const HighBvCard = memo(({ item, onPress, onAddToCart, isAdding }) => {
   const hasDiscount = mrp > sellingPrice;
   const discount = hasDiscount ? Math.round(((mrp - sellingPrice) / mrp) * 100) : 0;
   const bv = parseFloat(item.bv_earned || 0);
+  const { hasStockInfo, stockCount } = resolveItemStock(item);
+  const lowStockMeta = getLowStockMeta(hasStockInfo, stockCount);
+  const isOutOfStock = hasStockInfo && stockCount <= 0;
 
   return (
     <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.88}>
@@ -52,15 +56,21 @@ const HighBvCard = memo(({ item, onPress, onAddToCart, isAdding }) => {
           {item.name}
         </Text>
 
+        {lowStockMeta && (
+          <Text style={{ fontSize: 10.5, fontWeight: '700', color: lowStockMeta.color, marginBottom: 2 }}>
+            {lowStockMeta.text}
+          </Text>
+        )}
+
         <View style={styles.priceRow}>
           <View style={styles.priceCol}>
             <Text style={styles.sellingPrice}>₹{sellingPrice.toFixed(0)}</Text>
             {hasDiscount && <Text style={styles.mrp}>₹{mrp.toFixed(0)}</Text>}
           </View>
           <TouchableOpacity
-            style={styles.addButton}
+            style={[styles.addButton, isOutOfStock && { backgroundColor: '#CBD5E1' }]}
             onPress={onAddToCart}
-            disabled={isAdding}
+            disabled={isAdding || isOutOfStock}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
             {isAdding ? (

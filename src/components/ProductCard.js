@@ -12,6 +12,7 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { resolveItemStock, getLowStockMeta } from '../utils/stockUtils';
 
 const mockAddToCart = (product, quantity) => {
   Alert.alert(
@@ -36,6 +37,9 @@ const ProductCard = ({ product, onPress }) => {
   const mrp = parseFloat(product.mrp || 0);
   const bv = parseFloat(product.bv_earned || 0);
   const moq = parseInt(product.minimum_order_quantity, 10) || 1;
+  const { hasStockInfo, stockCount } = resolveItemStock(product);
+  const lowStockMeta = getLowStockMeta(hasStockInfo, stockCount);
+  const isOutOfStock = hasStockInfo && stockCount <= 0;
 
   // --- DERIVED VALUES FOR DISPLAY LOGIC ---
   const hasDiscount = mrp > sellingPrice;
@@ -129,12 +133,22 @@ const ProductCard = ({ product, onPress }) => {
 
         {bv > 0 && <Text style={styles.bvText}>Earn {bv.toFixed(2)} BV</Text>}
 
+        {lowStockMeta && (
+          <Text style={[styles.lowStockText, { color: lowStockMeta.color }]}>
+            {lowStockMeta.text}
+          </Text>
+        )}
+
         <View style={styles.footer}>
           <View style={styles.priceInfo}>
             <Text style={styles.sellingPrice}>₹{sellingPrice.toFixed(2)}</Text>
             {hasDiscount && <Text style={styles.mrp}>₹{mrp.toFixed(2)}</Text>}
           </View>
-          <TouchableOpacity style={styles.addButton} onPress={handleAddToCart} disabled={isAdding}>
+          <TouchableOpacity
+            style={[styles.addButton, isOutOfStock && { backgroundColor: '#CBD5E1' }]}
+            onPress={handleAddToCart}
+            disabled={isAdding || isOutOfStock}
+          >
             {isAdding ? (
               <ActivityIndicator size="small" color="#fff" />
             ) : (
@@ -228,6 +242,11 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     color: '#059669',
+    marginTop: 2,
+  },
+  lowStockText: {
+    fontSize: 10.5,
+    fontWeight: '700',
     marginTop: 2,
   },
   footer: {

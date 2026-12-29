@@ -166,6 +166,7 @@ import axios from 'axios';
 import { useAlert } from '../components/CustomAlert';
 import { IMAGE_BASE_URL } from '../config';
 import { authService } from '../services/authService';
+import { suggestionService } from '../services/suggestionService';
 
 const serverUrl = IMAGE_BASE_URL || 'https://newapi.earn24.in';
 
@@ -209,6 +210,70 @@ const ProfileScreen = ({ navigation }) => {
     const [isDeleteModalVisible, setIsDeleteModalVisible] = useState(false);
     const [deleteReason, setDeleteReason] = useState('');
     const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+
+    // --- Suggestion Box State ---
+    const SUGGESTION_CATEGORIES = [
+        'Product Request',
+        'App Improvement',
+        'Delivery & Packaging',
+        'Pricing & Offers',
+        'Other',
+    ];
+    const [isSuggestionModalVisible, setIsSuggestionModalVisible] = useState(false);
+    const [suggestionTab, setSuggestionTab] = useState('NEW');
+    const [suggestionCategory, setSuggestionCategory] = useState('Product Request');
+    const [suggestionSubject, setSuggestionSubject] = useState('');
+    const [suggestionMessage, setSuggestionMessage] = useState('');
+    const [isSubmittingSuggestion, setIsSubmittingSuggestion] = useState(false);
+    const [mySuggestions, setMySuggestions] = useState([]);
+    const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
+
+    const loadMySuggestions = async () => {
+        setIsLoadingSuggestions(true);
+        try {
+            const res = await suggestionService.getMySuggestions();
+            if (res && res.status && Array.isArray(res.data)) {
+                setMySuggestions(res.data);
+            }
+        } catch (err) {
+            // Silent fallback; user can still submit new suggestions
+        } finally {
+            setIsLoadingSuggestions(false);
+        }
+    };
+
+    const openSuggestionModal = () => {
+        setSuggestionTab('NEW');
+        setSuggestionCategory('Product Request');
+        setSuggestionSubject('');
+        setSuggestionMessage('');
+        setIsSuggestionModalVisible(true);
+        loadMySuggestions();
+    };
+
+    const handleSubmitSuggestion = async () => {
+        if (!suggestionMessage || suggestionMessage.trim().length < 5) {
+            showAlert('warning', 'More Details Needed', 'Please enter at least 5 characters for your suggestion.');
+            return;
+        }
+        setIsSubmittingSuggestion(true);
+        try {
+            const res = await suggestionService.submitSuggestion({
+                category: suggestionCategory,
+                subject: suggestionSubject.trim(),
+                message: suggestionMessage.trim(),
+            });
+            setSuggestionSubject('');
+            setSuggestionMessage('');
+            await loadMySuggestions();
+            setIsSuggestionModalVisible(false);
+            showAlert('success', 'Thank You! 💡', res?.message || 'Your suggestion has been sent to the Earn24 team.');
+        } catch (err) {
+            showAlert('error', 'Submit Failed', err?.message || 'Could not submit suggestion. Please try again.');
+        } finally {
+            setIsSubmittingSuggestion(false);
+        }
+    };
 
     const handleDeleteAccount = async () => {
         setIsDeletingAccount(true);
@@ -455,6 +520,7 @@ const ProfileScreen = ({ navigation }) => {
         { icon: 'information-circle-outline', text: 'About Earn24', action: () => navigation.navigate('Information', { pageKey: 'about_us', title: 'About Us' }) },
         { icon: 'shield-checkmark-outline', text: 'Privacy Policy', action: () => navigation.navigate('Information', { pageKey: 'privacy_policy', title: 'Privacy' }) },
         { icon: 'document-text-outline', text: 'Terms & Conditions', action: () => navigation.navigate('Information', { pageKey: 'terms_conditions', title: 'Terms' }) },
+        { icon: 'chatbox-ellipses-outline', text: 'Suggestion Box', bgColor: '#FEF3C7', iconColor: '#D97706', action: openSuggestionModal },
         { icon: 'headset-outline', text: 'Contact Support', action: () => navigation.navigate('Information', { pageKey: 'contact_us', title: 'Support' }) },
     ];
 
@@ -813,6 +879,152 @@ const ProfileScreen = ({ navigation }) => {
                 </View>
             </Modal>
 
+            <Modal
+                visible={isSuggestionModalVisible}
+                animationType="slide"
+                transparent={true}
+                onRequestClose={() => !isSubmittingSuggestion && setIsSuggestionModalVisible(false)}
+            >
+                <View style={styles.modalOverlay}>
+                    <View style={[styles.modalContainer, { maxHeight: '85%' }]}>
+                        <View style={styles.suggHeaderRow}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                                <View style={styles.suggIconBadge}>
+                                    <Icon name="bulb-outline" size={22} color="#D97706" />
+                                </View>
+                                <View>
+                                    <Text style={[styles.modalTitle, { marginBottom: 2, textAlign: 'left' }]}>Suggestion Box</Text>
+                                    <Text style={{ fontSize: 12, color: '#64748B' }}>Help us make Earn24 better for you</Text>
+                                </View>
+                            </View>
+                            <TouchableOpacity onPress={() => !isSubmittingSuggestion && setIsSuggestionModalVisible(false)}>
+                                <Icon name="close" size={24} color="#64748B" />
+                            </TouchableOpacity>
+                        </View>
+
+                        <View style={styles.suggTabRow}>
+                            <TouchableOpacity
+                                style={[styles.suggTabBtn, suggestionTab === 'NEW' && styles.suggTabBtnActive]}
+                                onPress={() => setSuggestionTab('NEW')}
+                            >
+                                <Text style={[styles.suggTabText, suggestionTab === 'NEW' && styles.suggTabTextActive]}>
+                                    New Suggestion
+                                </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[styles.suggTabBtn, suggestionTab === 'HISTORY' && styles.suggTabBtnActive]}
+                                onPress={() => setSuggestionTab('HISTORY')}
+                            >
+                                <Text style={[styles.suggTabText, suggestionTab === 'HISTORY' && styles.suggTabTextActive]}>
+                                    My Sent ({mySuggestions.length})
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+
+                        {suggestionTab === 'NEW' ? (
+                            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                                <Text style={styles.inputLabel}>Category</Text>
+                                <View style={styles.suggChipWrap}>
+                                    {SUGGESTION_CATEGORIES.map((cat) => {
+                                        const selected = suggestionCategory === cat;
+                                        return (
+                                            <TouchableOpacity
+                                                key={cat}
+                                                style={[styles.suggChip, selected && styles.suggChipActive]}
+                                                onPress={() => setSuggestionCategory(cat)}
+                                            >
+                                                <Text style={[styles.suggChipText, selected && styles.suggChipTextActive]}>{cat}</Text>
+                                            </TouchableOpacity>
+                                        );
+                                    })}
+                                </View>
+
+                                <View style={styles.inputGroup}>
+                                    <Text style={styles.inputLabel}>Subject (Optional)</Text>
+                                    <TextInput
+                                        style={styles.textInput}
+                                        value={suggestionSubject}
+                                        onChangeText={setSuggestionSubject}
+                                        placeholder="e.g., Add organic grocery combo packs"
+                                        placeholderTextColor="#94A3B8"
+                                        maxLength={150}
+                                        editable={!isSubmittingSuggestion}
+                                    />
+                                </View>
+
+                                <View style={styles.inputGroup}>
+                                    <Text style={styles.inputLabel}>Your Suggestion *</Text>
+                                    <TextInput
+                                        style={[styles.textInput, { height: 105, textAlignVertical: 'top' }]}
+                                        value={suggestionMessage}
+                                        onChangeText={setSuggestionMessage}
+                                        placeholder="Write your suggestion, product request, or feedback here..."
+                                        placeholderTextColor="#94A3B8"
+                                        multiline={true}
+                                        numberOfLines={4}
+                                        maxLength={2000}
+                                        editable={!isSubmittingSuggestion}
+                                    />
+                                </View>
+
+                                <View style={styles.modalActions}>
+                                    <TouchableOpacity
+                                        style={[styles.modalButton, styles.cancelButton]}
+                                        onPress={() => setIsSuggestionModalVisible(false)}
+                                        disabled={isSubmittingSuggestion}
+                                    >
+                                        <Text style={styles.cancelButtonText}>Cancel</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={[styles.modalButton, styles.saveButton]}
+                                        onPress={handleSubmitSuggestion}
+                                        disabled={isSubmittingSuggestion}
+                                    >
+                                        {isSubmittingSuggestion ? (
+                                            <ActivityIndicator size="small" color="#FFF" />
+                                        ) : (
+                                            <Text style={styles.saveButtonText}>Submit</Text>
+                                        )}
+                                    </TouchableOpacity>
+                                </View>
+                            </ScrollView>
+                        ) : (
+                            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 340 }}>
+                                {isLoadingSuggestions ? (
+                                    <ActivityIndicator size="small" color="#0CA201" style={{ marginVertical: 24 }} />
+                                ) : mySuggestions.length === 0 ? (
+                                    <View style={{ alignItems: 'center', paddingVertical: 28 }}>
+                                        <Icon name="chatbubble-outline" size={34} color="#CBD5E1" />
+                                        <Text style={{ color: '#64748B', marginTop: 8, fontSize: 14 }}>No suggestions submitted yet.</Text>
+                                    </View>
+                                ) : (
+                                    mySuggestions.map((sugg) => (
+                                        <View key={sugg.id} style={styles.suggHistoryCard}>
+                                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                                <Text style={{ fontSize: 12, fontWeight: '700', color: '#059669' }}>{sugg.category}</Text>
+                                                <View style={styles.suggStatusPill}>
+                                                    <Text style={styles.suggStatusText}>{(sugg.status || 'NEW').replace('_', ' ')}</Text>
+                                                </View>
+                                            </View>
+                                            {!!sugg.subject && (
+                                                <Text style={{ fontSize: 14, fontWeight: '700', color: '#0F172A', marginBottom: 2 }}>{sugg.subject}</Text>
+                                            )}
+                                            <Text style={{ fontSize: 13, color: '#334155', lineHeight: 19 }}>{sugg.message}</Text>
+                                            {!!sugg.admin_note && (
+                                                <View style={styles.suggReplyBox}>
+                                                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#065F46' }}>Earn24 Reply:</Text>
+                                                    <Text style={{ fontSize: 12, color: '#065F46', marginTop: 2 }}>{sugg.admin_note}</Text>
+                                                </View>
+                                            )}
+                                        </View>
+                                    ))
+                                )}
+                            </ScrollView>
+                        )}
+                    </View>
+                </View>
+            </Modal>
+
             <AlertModal />
         </SafeAreaView>
     );
@@ -1074,6 +1286,98 @@ const styles = StyleSheet.create({
         color: '#7C7C7C',
         textAlign: 'center',
         lineHeight: 20,
+    },
+    suggHeaderRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 14,
+    },
+    suggIconBadge: {
+        width: 40,
+        height: 40,
+        borderRadius: 12,
+        backgroundColor: '#FEF3C7',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    suggTabRow: {
+        flexDirection: 'row',
+        backgroundColor: '#F1F5F9',
+        borderRadius: 10,
+        padding: 4,
+        marginBottom: 14,
+    },
+    suggTabBtn: {
+        flex: 1,
+        paddingVertical: 8,
+        borderRadius: 8,
+        alignItems: 'center',
+    },
+    suggTabBtnActive: {
+        backgroundColor: '#FFFFFF',
+    },
+    suggTabText: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: '#64748B',
+    },
+    suggTabTextActive: {
+        color: '#0F172A',
+        fontWeight: '700',
+    },
+    suggChipWrap: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginBottom: 14,
+    },
+    suggChip: {
+        paddingHorizontal: 11,
+        paddingVertical: 6,
+        borderRadius: 16,
+        backgroundColor: '#F1F5F9',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+    },
+    suggChipActive: {
+        backgroundColor: '#ECFDF5',
+        borderColor: '#0CA201',
+    },
+    suggChipText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#475569',
+    },
+    suggChipTextActive: {
+        color: '#059669',
+    },
+    suggHistoryCard: {
+        backgroundColor: '#F8FAFC',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        borderRadius: 12,
+        padding: 12,
+        marginBottom: 10,
+    },
+    suggStatusPill: {
+        backgroundColor: '#DBEAFE',
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+        borderRadius: 10,
+    },
+    suggStatusText: {
+        fontSize: 10,
+        fontWeight: '700',
+        color: '#1D4ED8',
+    },
+    suggReplyBox: {
+        marginTop: 8,
+        backgroundColor: '#ECFDF5',
+        borderLeftWidth: 3,
+        borderLeftColor: '#059669',
+        padding: 8,
+        borderRadius: 6,
     },
 });
 

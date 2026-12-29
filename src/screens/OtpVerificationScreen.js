@@ -41,6 +41,7 @@ const OtpVerificationScreen = ({ navigation, route }) => {
         const response = await authService.registerVerify({ mobile_number: mobileNumber, otp });
         
         if (response.status === true) {
+          setTimer(0);
           await login(response.data.user, response.data.token);
           showAlert('success', 'Welcome! 🎉', 'Your account has been created successfully.', {
             confirmText: 'Start Earning',

@@ -191,7 +191,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 10,
-    flex: 1,
+    paddingRight: 20,
+    minWidth: 240,
   },
   iconContainer: {
     width: 30,
@@ -208,7 +209,7 @@ const styles = StyleSheet.create({
     marginRight: 2, // align with icon
   },
   details: {
-    flex: 1,
+    flexShrink: 0,
   },
   name: {
     fontSize: 16,

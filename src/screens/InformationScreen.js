@@ -59,12 +59,16 @@ const InformationScreen = ({ route, navigation }) => {
                 .replace(/font-family:[^;"]*;?/gi, '')
                 .replace(/height:[^;"]*;?/gi, '');
         });
-        // Strip empty Quill paragraphs and consecutive breaks
-        cleaned = cleaned.replace(/<p><br><\/p>/gi, '');
-        cleaned = cleaned.replace(/<p>&nbsp;<\/p>/gi, '');
-        cleaned = cleaned.replace(/<p>\s*<\/p>/gi, '');
+        // Strip empty Quill blocks (including tags with classes like ql-align-justify or empty headings)
+        const emptyBlockRegex = /<(p|div|h[1-6])(?:\s[^>]*)?>(?:\s|&#160;|<br\s*\/?>|<\/?(?:span|strong|em|b|i|u)(?:\s[^>]*)?>)*<\/\1>/gi;
+        let previous;
+        do {
+            previous = cleaned;
+            cleaned = cleaned.replace(emptyBlockRegex, '');
+        } while (cleaned !== previous);
         cleaned = cleaned.replace(/(<br\s*\/?>\s*){2,}/gi, '<br/>');
-        return cleaned;
+        cleaned = cleaned.replace(/<\/(ul|ol)>\s*<\1>/gi, '');
+        return cleaned.trim();
     };
 
     if (isLoading) {
@@ -101,14 +105,14 @@ const InformationScreen = ({ route, navigation }) => {
                     enableExperimentalGhostLinesPrevention={true}
                     tagsStyles={{
                         body: { color: '#1E293B', fontSize: 14 },
-                        h1: { color: '#0F172A', marginTop: 14, marginBottom: 10, fontSize: 20, fontWeight: '700' },
-                        h2: { color: '#0F172A', marginTop: 12, marginBottom: 8, fontSize: 18, fontWeight: '700' },
-                        h3: { color: '#0F172A', marginTop: 10, marginBottom: 6, fontSize: 16, fontWeight: '600' },
-                        p: { color: '#1E293B', fontSize: 14, marginBottom: 10, fontWeight: '400' },
+                        h1: { color: '#0F172A', marginTop: 12, marginBottom: 6, fontSize: 20, fontWeight: '700' },
+                        h2: { color: '#0F172A', marginTop: 12, marginBottom: 6, fontSize: 18, fontWeight: '700' },
+                        h3: { color: '#0F172A', marginTop: 10, marginBottom: 4, fontSize: 16, fontWeight: '600' },
+                        p: { color: '#1E293B', fontSize: 14, marginTop: 0, marginBottom: 8, fontWeight: '400' },
                         span: { color: '#1E293B', fontSize: 14, fontWeight: '400' },
                         div: { color: '#1E293B', fontSize: 14, fontWeight: '400' },
-                        ul: { marginTop: 4, marginBottom: 10, paddingLeft: 12 },
-                        ol: { marginTop: 4, marginBottom: 10, paddingLeft: 12 },
+                        ul: { marginTop: 2, marginBottom: 8, paddingLeft: 12 },
+                        ol: { marginTop: 2, marginBottom: 8, paddingLeft: 12 },
                         li: { color: '#1E293B', fontSize: 14, marginBottom: 4, fontWeight: '400' },
                         strong: { color: '#059669', fontWeight: '700' },
                         b: { color: '#0F172A', fontWeight: '700' },

@@ -1082,8 +1082,8 @@
 
 
 
-import React, { createContext, useState, useContext, useMemo, useCallback, useEffect } from 'react';
-import { Alert } from 'react-native';
+import React, { createContext, useState, useContext, useMemo, useCallback, useEffect, useRef } from 'react';
+import { Alert, AppState } from 'react-native';
 // REMOVED useFocusEffect as it's not suitable for Context Providers
 import { useAuth } from './AuthContext';
 import { usePincode } from './PincodeContext';
@@ -1092,6 +1092,31 @@ import { settingsService } from '../services/settingsService';
 
 export const CartContext = createContext();
 
+/**
+ * Computes delivery fee progress / unlock banner data for both Cart and Order Summary.
+ */
+export const computeDeliveryIncentive = (subtotal, totalBvInCart, deliverySettings) => {
+  if (!deliverySettings || subtotal <= 0) {
+    return null;
+  }
+  const threshold = Number(deliverySettings.threshold ?? 0);
+  const standardFee = Number(deliverySettings.standard ?? 0);
+  const specialFee = Number(deliverySettings.special ?? 0);
+  if (threshold <= 0 || specialFee >= standardFee) {
+    return null;
+  }
+  const bvNeeded = threshold - totalBvInCart;
+  const targetLabel = specialFee === 0 ? 'FREE Delivery' : `₹${specialFee.toFixed(0)} Delivery`;
+  return {
+    isUnlocked: bvNeeded <= 0,
+    bvNeeded: Math.max(0, bvNeeded),
+    progress: Math.min(Math.max((totalBvInCart / threshold) * 100, 0), 100),
+    targetLabel,
+    specialFee,
+    standardFee,
+  };
+};
+
 export const CartProvider = ({ children }) => {
   const { user, token } = useAuth(); // Ensure we get 'token' to check auth status
   const { pincode } = usePincode();
@@ -1099,6 +1124,11 @@ export const CartProvider = ({ children }) => {
   const [isLoading, setIsLoading] = useState(false); // Default to false to avoid spinner on startup if logged out
   const [selectedItemIds, setSelectedItemIds] = useState({});
   const [deliverySettings, setDeliverySettings] = useState(null);
+  const cartItemsRef = useRef([]);
+
+  useEffect(() => {
+    cartItemsRef.current = cartItems;
+  }, [cartItems]);
 
   // 1. Load Delivery Settings
   useEffect(() => {
@@ -1117,18 +1147,42 @@ export const CartProvider = ({ children }) => {
     fetchSettings();
   }, [token]);
 
-  // 2. Helper: Safe Refresh (Does NOT reset selections)
+  // 2. Helper: Safe Refresh (Does NOT reset selections, auto-selects newly added available items)
   const refreshCartData = useCallback(async () => {
-    if (!token) return;
+    if (!token) return null;
     const activePin = pincode || 'ALL';
     try {
-      const response = await cartService.getCart(activePin);
-      if (response.status && Array.isArray(response.data)) {
-        setCartItems(response.data);
+      const [cartRes, settingsRes] = await Promise.all([
+        cartService.getCart(activePin),
+        settingsService.getDeliveryRules().catch(() => null),
+      ]);
+      if (settingsRes?.status && settingsRes.data) {
+        setDeliverySettings(settingsRes.data);
+      }
+      if (cartRes.status && Array.isArray(cartRes.data)) {
+        const items = cartRes.data;
+        const prevIds = new Set(cartItemsRef.current.map((it) => it.cart_item_id));
+        const newlyAddedAvailable = items.filter(
+          (it) => it.is_available && !prevIds.has(it.cart_item_id)
+        );
+        setCartItems(items);
+        if (newlyAddedAvailable.length > 0) {
+          setSelectedItemIds((prevSel) => {
+            const nextSel = { ...prevSel };
+            newlyAddedAvailable.forEach((it) => {
+              if (nextSel[it.cart_item_id] === undefined) {
+                nextSel[it.cart_item_id] = true;
+              }
+            });
+            return nextSel;
+          });
+        }
+        return items;
       }
     } catch (error) {
       console.error("Failed to refresh cart data:", error.message);
     }
+    return null;
   }, [token, pincode]);
 
   // 3. Helper: Full Initial Load (Resets selections)
@@ -1175,10 +1229,20 @@ export const CartProvider = ({ children }) => {
     }
   }, [token, pincode]);
 
-  // 4. Trigger Load on User/Pincode Change
+  // 4. Trigger Load on User/Pincode Change and refresh when returning to foreground
   useEffect(() => {
     initialLoadCart();
   }, [initialLoadCart]);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        refreshCartData();
+      }
+    });
+    return () => subscription?.remove?.();
+  }, [token, refreshCartData]);
 
   // 5. Safety Net: Unselect items if they become unavailable
   useEffect(() => {
@@ -1203,6 +1267,25 @@ export const CartProvider = ({ children }) => {
       [cartItemId]: !prev[cartItemId]
     }));
   };
+
+  const toggleSelectAll = useCallback(() => {
+    const available = cartItems.filter(item => item.is_available);
+    if (available.length === 0) {
+      setSelectedItemIds({});
+      return;
+    }
+    setSelectedItemIds(prev => {
+      const allSelected = available.every(item => !!prev[item.cart_item_id]);
+      if (allSelected) {
+        return {};
+      }
+      const next = {};
+      available.forEach(item => {
+        next[item.cart_item_id] = true;
+      });
+      return next;
+    });
+  }, [cartItems]);
   
   const addToCart = async (product, quantity, selectedVariant = null) => {
     if (!token) {
@@ -1230,6 +1313,9 @@ export const CartProvider = ({ children }) => {
           ? selectedVariant.bv_earned
           : (product.bv_earned || 0),
         quantity: quantity,
+        stock_quantity: selectedVariant && selectedVariant.stock_quantity !== undefined && selectedVariant.stock_quantity !== null
+          ? Number(selectedVariant.stock_quantity)
+          : (product.stock_quantity !== undefined && product.stock_quantity !== null ? Number(product.stock_quantity) : undefined),
         is_available: true,
       };
 
@@ -1300,6 +1386,29 @@ export const CartProvider = ({ children }) => {
     });
   }, []);
 
+  const adjustCartForStockIssues = useCallback(async (stockIssues = []) => {
+    const removedIds = [];
+    for (const issue of stockIssues) {
+      const cartItemId = issue.cart_item_id;
+      if (!cartItemId) continue;
+      const available = Math.max(0, Math.floor(Number(issue.available_stock) || 0));
+      if (available <= 0) {
+        removedIds.push(cartItemId);
+        await cartService.removeItem(cartItemId).catch(() => {});
+      } else {
+        await cartService.updateItem(cartItemId, available).catch(() => {});
+      }
+    }
+    if (removedIds.length > 0) {
+      setSelectedItemIds(prev => {
+        const next = { ...prev };
+        removedIds.forEach(id => { delete next[id]; });
+        return next;
+      });
+    }
+    return await refreshCartData();
+  }, [refreshCartData]);
+
   const clearCart = async () => {
     try {
         setCartItems([]);
@@ -1341,21 +1450,20 @@ export const CartProvider = ({ children }) => {
 
   const totalAmount = subtotal + deliveryFee;
 
-  const deliveryIncentive = useMemo(() => {
-    if (!deliverySettings || deliverySettings.special !== 0 || subtotal === 0) {
-      return null;
-    }
-    const bvNeeded = deliverySettings.threshold - totalBvInCart;
-    if (bvNeeded <= 0) {
-      return null;
-    }
-    const progress = (totalBvInCart / deliverySettings.threshold) * 100;
-    return {
-      bvNeeded,
-      threshold: deliverySettings.threshold,
-      progress: Math.min(progress, 100),
-    };
-  }, [totalBvInCart, subtotal, deliverySettings]);
+  const availableItemsCount = useMemo(
+    () => cartItems.filter(item => item.is_available).length,
+    [cartItems]
+  );
+
+  const areAllAvailableSelected = useMemo(() => {
+    const available = cartItems.filter(item => item.is_available);
+    return available.length > 0 && available.every(item => !!selectedItemIds[item.cart_item_id]);
+  }, [cartItems, selectedItemIds]);
+
+  const deliveryIncentive = useMemo(
+    () => computeDeliveryIncentive(subtotal, totalBvInCart, deliverySettings),
+    [subtotal, totalBvInCart, deliverySettings]
+  );
 
   const value = {
     cartItems,
@@ -1367,13 +1475,17 @@ export const CartProvider = ({ children }) => {
     totalAmount,
     deliveryIncentive,
     selectedItemIds,
+    availableItemsCount,
+    areAllAvailableSelected,
     toggleItemSelected,
+    toggleSelectAll,
     selectedItemsForCheckout,
     addToCart,
     updateQuantity,
     removeFromCart,
     clearCart,
     removeOrderedItems,
+    adjustCartForStockIssues,
     refreshCart: refreshCartData, // Export this so Screens can pull latest data
   };
 

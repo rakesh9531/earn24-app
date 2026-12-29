@@ -28,6 +28,7 @@ import FloatingCartBar from '../components/FloatingCartBar';
 import PincodeModal from '../components/PincodeModal';
 import { useFavorites } from '../context/FavoriteContext';
 import { useAuth } from '../context/AuthContext';
+import { resolveItemStock, getLowStockMeta } from '../utils/stockUtils';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getProductReviews } from '../services/reviewService';
 import { getProductById } from '../services/productService';
@@ -96,23 +97,30 @@ const tagsStyles = {
 };
 
 // --- SUB-COMPONENTS ---
-const QuantityStepper = ({ quantity, setQuantity, minOrderQty }) => (
-  <View style={styles.quantityStepper}>
-    <TouchableOpacity
-      style={styles.stepperButton}
-      onPress={() => setQuantity(q => Math.max(minOrderQty, q - 1))}
-    >
-      <Icon name="remove" size={20} color={COLORS.primary} />
-    </TouchableOpacity>
-    <Text style={styles.quantityText}>{quantity}</Text>
-    <TouchableOpacity
-      style={styles.stepperButton}
-      onPress={() => setQuantity(q => q + 1)}
-    >
-      <Icon name="add" size={20} color={COLORS.primary} />
-    </TouchableOpacity>
-  </View>
-);
+const QuantityStepper = ({ quantity, setQuantity, minOrderQty, maxStock = Infinity, hasStockInfo = false }) => {
+  const canIncrease = !hasStockInfo || (maxStock > 0 && quantity < maxStock);
+  return (
+    <View style={styles.quantityStepper}>
+      <TouchableOpacity
+        style={styles.stepperButton}
+        onPress={() => setQuantity(q => Math.max(minOrderQty, q - 1))}
+      >
+        <Icon name="remove" size={20} color={COLORS.primary} />
+      </TouchableOpacity>
+      <Text style={styles.quantityText}>{quantity}</Text>
+      <TouchableOpacity
+        style={styles.stepperButton}
+        onPress={() => {
+          if (!canIncrease) return;
+          setQuantity(q => (hasStockInfo ? Math.min(maxStock, q + 1) : q + 1));
+        }}
+        disabled={!canIncrease}
+      >
+        <Icon name="add" size={20} color={canIncrease ? COLORS.primary : '#CBD5E1'} />
+      </TouchableOpacity>
+    </View>
+  );
+};
 
 const AccordionSection = ({ title, children, defaultOpen = true }) => {
   const [isOpen, setIsOpen] = useState(defaultOpen);
@@ -282,6 +290,7 @@ const ProductDetailsScreen = () => {
   const deepProductId = route.params?.productId || route.params?.id;
   const rawProduct = (route.params && route.params.product) ? route.params.product : (deepProductId ? { id: deepProductId, product_id: deepProductId } : null);
   const [fetchedProduct, setFetchedProduct] = useState(null);
+  const [isFetchingDetails, setIsFetchingDetails] = useState(false);
   const insets = useSafeAreaInsets();
   const favContext = useFavorites();
 
@@ -391,8 +400,16 @@ const ProductDetailsScreen = () => {
             : baseBv))
     : baseBv;
   const discount = mrp > sellingPrice ? Math.round(((mrp - sellingPrice) / mrp) * 100) : 0;
-  const activeStock = selectedVariant && selectedVariant.stock_quantity !== undefined ? selectedVariant.stock_quantity : (product.quantity || product.stock_quantity || 0);
+  const { hasStockInfo, stockCount: activeStock } = resolveItemStock(product, selectedVariant);
+  const lowStockMeta = getLowStockMeta(hasStockInfo, activeStock);
+  const isOutOfStock = hasStockInfo && activeStock <= 0;
   const serverUrl = 'https://newapi.earn24.in';
+
+  useEffect(() => {
+    if (hasStockInfo && activeStock > 0) {
+      setQuantity(prev => (prev > activeStock ? Math.max(minOrderQty <= activeStock ? minOrderQty : 1, activeStock) : prev));
+    }
+  }, [hasStockInfo, activeStock, minOrderQty]);
 
   // --- ATTRIBUTES PARSING (Failproof Crash Protection) ---
   let parsedAttributes = [];
@@ -449,7 +466,7 @@ const ProductDetailsScreen = () => {
                 .replace(/height:[^;"]*;?/gi, '');
         })
         .replace(/<p><br><\/p>|<p>&nbsp;<\/p>|<p>\s*<\/p>/gi, '')
-    : '<p>No details available.</p>';
+    : (isFetchingDetails && !fetchedProduct ? '<p>Loading product details...</p>' : '<p>No details available.</p>');
 
   const handleShareProduct = async () => {
     try {
@@ -518,28 +535,33 @@ const ProductDetailsScreen = () => {
 
     const fetchFullProduct = async () => {
       if (!currentProductId) return;
+      setIsFetchingDetails(true);
       try {
         let res = await getProductById(currentProductId, false, currentOfferId);
         console.log('[ProductDetailsScreen DEBUG fetchFullProduct]:', currentProductId, currentOfferId, res?.data);
 
-        // Fallback: If offer-specific query returns 0 variants, fetch master product without offer filter
-        if (res && res.status && res.data && currentOfferId) {
+        if (res && res.status && res.data) {
+          // Set product details immediately so description & metadata render without waiting for variant fallback
+          setFetchedProduct(res.data);
+
+          // Fallback: If offer-specific query returns 0 variants, fetch master product without offer filter
           const hasOfferVars = Array.isArray(res.data.variants) && res.data.variants.length > 0;
-          if (!hasOfferVars) {
+          if (!hasOfferVars && currentOfferId) {
             try {
               const masterRes = await getProductById(currentProductId, false, null);
               if (masterRes && masterRes.status && masterRes.data && Array.isArray(masterRes.data.variants) && masterRes.data.variants.length > 0) {
-                res.data.variants = masterRes.data.variants;
-                res.data.has_variants = true;
+                res.data = {
+                  ...res.data,
+                  variants: masterRes.data.variants,
+                  has_variants: true,
+                };
+                setFetchedProduct(res.data);
               }
             } catch (fallbackErr) {
               console.warn('[ProductDetailsScreen] Master variant fallback fetch failed:', fallbackErr);
             }
           }
-        }
 
-        if (res && res.status && res.data) {
-          setFetchedProduct(res.data);
           setSelectedVariant((prevSelected) => {
             if (!prevSelected || !Array.isArray(res.data.variants)) return prevSelected;
             const refreshed = res.data.variants.find(
@@ -559,6 +581,8 @@ const ProductDetailsScreen = () => {
         }
       } catch (e) {
         console.error('Failed to fetch full product details:', e);
+      } finally {
+        setIsFetchingDetails(false);
       }
     };
 
@@ -866,6 +890,8 @@ const ProductDetailsScreen = () => {
               quantity={quantity}
               setQuantity={setQuantity}
               minOrderQty={minOrderQty}
+              maxStock={activeStock}
+              hasStockInfo={hasStockInfo}
             />
             <View style={styles.priceContainer}>
               <Text style={styles.productPrice}>₹{sellingPrice.toFixed(2)}</Text>
@@ -877,6 +903,11 @@ const ProductDetailsScreen = () => {
               )}
             </View>
           </View>
+          {lowStockMeta && (
+            <Text style={{ color: lowStockMeta.color, fontSize: 13, fontWeight: '700', marginTop: 4 }}>
+              {lowStockMeta.text}
+            </Text>
+          )}
           <Text style={styles.bvText}>
             You will earn {activeBv.toFixed(2)} BV on this purchase
           </Text>
@@ -974,6 +1005,7 @@ const ProductDetailsScreen = () => {
           <AccordionSection title="Product Details" defaultOpen={true}>
             {safeHtmlDescription ? (
               <RenderHtml
+                key={fetchedProduct ? `desc-loaded-${currentProductId}` : `desc-initial-${currentProductId}`}
                 contentWidth={width ? Math.max(280, width - 32) : 320}
                 source={{ html: safeHtmlDescription }}
                 tagsStyles={tagsStyles}
@@ -1397,25 +1429,29 @@ const ProductDetailsScreen = () => {
       {/* Sticky Bottom Bar */}
       <View style={[styles.bottomBar, { height: 75 + insets.bottom, paddingBottom: SIZES.padding + insets.bottom }]}>
         <TouchableOpacity 
-          style={[styles.bottomButton, styles.buyNowButton, (isAddingToCart || isBuyingNow) && { opacity: 0.7 }]} 
+          style={[styles.bottomButton, styles.buyNowButton, (isAddingToCart || isBuyingNow || isOutOfStock) && { opacity: 0.5 }]} 
           onPress={handleBuyNow}
-          disabled={isAddingToCart || isBuyingNow}
+          disabled={isAddingToCart || isBuyingNow || isOutOfStock}
         >
           {isBuyingNow ? (
             <ActivityIndicator color="#0CA201" />
           ) : (
-            <Text style={[styles.bottomButtonText, styles.buyNowText]}>Buy Now</Text>
+            <Text style={[styles.bottomButtonText, styles.buyNowText]}>
+              {isOutOfStock ? 'Out of Stock' : 'Buy Now'}
+            </Text>
           )}
         </TouchableOpacity>
         <TouchableOpacity 
-          style={[styles.bottomButton, styles.addToCartButton, (isAddingToCart || isBuyingNow) && { opacity: 0.7 }]} 
+          style={[styles.bottomButton, styles.addToCartButton, (isAddingToCart || isBuyingNow || isOutOfStock) && { opacity: 0.5 }]} 
           onPress={handleAddToCart}
-          disabled={isAddingToCart || isBuyingNow}
+          disabled={isAddingToCart || isBuyingNow || isOutOfStock}
         >
           {isAddingToCart ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={[styles.bottomButtonText, styles.addToCartText]}>Add To Basket</Text>
+            <Text style={[styles.bottomButtonText, styles.addToCartText]}>
+              {isOutOfStock ? 'Unavailable' : 'Add To Basket'}
+            </Text>
           )}
         </TouchableOpacity>
       </View>

@@ -738,6 +738,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { mlmService } from '../services/mlmService';
 import ProductCarousel from '../components/ProductCarousel';
 import FloatingCartBar from '../components/FloatingCartBar';
@@ -750,9 +751,12 @@ import HomeSearchBar from '../components/HomeSearchBar';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { getFavoriteCategoryId } from '../services/userAffinityService';
 
+const HOME_CACHE_PREFIX = '@earn24_home_cache_v1_';
+
 const HomeScreen = ({ navigation }) => {
-  const { pincode, isLoadingPincode } = usePincode();
+  const { pincode, isLoadingPincode, hasSelectedLocation } = usePincode();
   const [isPincodeModalVisible, setIsPincodeModalVisible] = useState(false);
+  const hasAutoPromptedLocationRef = useRef(false);
   const insets = useSafeAreaInsets();
 
   const flatListRef = useRef(null);
@@ -792,36 +796,75 @@ const HomeScreen = ({ navigation }) => {
     setSelectedCategoryId(categoryId);
   }, []);
 
-  const loadData = useCallback(async (currentPincode) => {
-    const activePin = currentPincode || '';
-    setIsLoading(true);
-    setError('');
-    try {
-      const response = await mlmService.getHomeScreenData(activePin);
-      if (response && response.status) {
-        setHomeData(response.data);
-        if (response.data.categories && response.data.categories.length > 0) {
-          // Check if user has a personalized favorite category
-          const favCatId = await getFavoriteCategoryId();
-          const hasFav = favCatId && response.data.categories.some(c => c.id === favCatId);
-          const initialCatId = hasFav ? favCatId : response.data.categories[0].id;
-          setSelectedCategoryId(initialCatId);
-        }
-      } else {
-        setError(response.message || "Failed to load data.");
-      }
-    } catch (e) {
-      setError(e.message || "An error occurred.");
-    } finally {
-      setIsLoading(false);
+  const applyCategorySelection = useCallback((categories, favCatId) => {
+    if (Array.isArray(categories) && categories.length > 0) {
+      const hasFav = favCatId && categories.some(c => c.id === favCatId);
+      const initialCatId = hasFav ? favCatId : categories[0].id;
+      setSelectedCategoryId(initialCatId);
     }
   }, []);
 
+  const loadData = useCallback(async (currentPincode, { useCache = true } = {}) => {
+    const activePin = currentPincode || 'ALL';
+    const cacheKey = `${HOME_CACHE_PREFIX}${activePin}`;
+    let hasWarmCache = false;
+    setError('');
+
+    const favPromise = getFavoriteCategoryId().catch(() => null);
+
+    if (useCache) {
+      try {
+        const [cachedJson, favCatId] = await Promise.all([
+          AsyncStorage.getItem(cacheKey),
+          favPromise,
+        ]);
+        if (cachedJson) {
+          const parsedCache = JSON.parse(cachedJson);
+          if (parsedCache && Array.isArray(parsedCache.categories)) {
+            setHomeData(parsedCache);
+            applyCategorySelection(parsedCache.categories, favCatId);
+            hasWarmCache = true;
+          }
+        }
+      } catch (cacheErr) {
+        // Ignore stale/corrupt cache and fall through to network fetch
+      }
+    }
+
+    if (!hasWarmCache) {
+      setIsLoading(true);
+    }
+
+    try {
+      const [response, favCatId] = await Promise.all([
+        mlmService.getHomeScreenData(activePin),
+        favPromise,
+      ]);
+      if (response && response.status) {
+        setHomeData(response.data);
+        applyCategorySelection(response.data?.categories, favCatId);
+        AsyncStorage.setItem(cacheKey, JSON.stringify(response.data)).catch(() => {});
+      } else if (!hasWarmCache) {
+        setError(response?.message || "Failed to load data.");
+      }
+    } catch (e) {
+      if (!hasWarmCache) {
+        setError(e.message || "An error occurred.");
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  }, [applyCategorySelection]);
+
   useEffect(() => {
     if (!isLoadingPincode) {
-      loadData(pincode || '');
+      if (!hasSelectedLocation && !hasAutoPromptedLocationRef.current) {
+        hasAutoPromptedLocationRef.current = true;
+        setIsPincodeModalVisible(true);
+      }
+      loadData(pincode || 'ALL', { useCache: true });
     }
-  }, [pincode, isLoadingPincode, loadData]);
+  }, [pincode, isLoadingPincode, hasSelectedLocation, loadData]);
 
   useEffect(() => {
     navigation.setOptions({
@@ -881,7 +924,7 @@ const HomeScreen = ({ navigation }) => {
       ) : error ? (
         <View style={styles.centeredLoader}>
           <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity onPress={() => loadData(pincode)}>
+          <TouchableOpacity onPress={() => loadData(pincode, { useCache: false })}>
             <Text style={styles.retryText}>Tap to retry</Text>
           </TouchableOpacity>
         </View>
@@ -912,7 +955,7 @@ const HomeScreen = ({ navigation }) => {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.listContent}
             refreshControl={
-              <RefreshControl refreshing={isLoading} onRefresh={() => loadData(pincode)} colors={["#0CA201"]} />
+              <RefreshControl refreshing={isLoading} onRefresh={() => loadData(pincode, { useCache: false })} colors={["#0CA201"]} />
             }
           />
           {showScrollTop && (
