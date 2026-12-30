@@ -20,3 +20,17 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+// Ensure all locally compiled native CMake libraries (including NDK 26 builds) align ELF PT_LOAD segments to 16 KB for Android 15+ Play Store compliance
+subprojects { subproject ->
+    subproject.plugins.withId("com.android.library") {
+        def androidComponents = subproject.extensions.findByName("androidComponents")
+        if (androidComponents != null) {
+            androidComponents.finalizeDsl { ext ->
+                if (ext.externalNativeBuild?.cmake?.path != null) {
+                    ext.defaultConfig.externalNativeBuild.cmake.arguments.add("-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384")
+                }
+            }
+        }
+    }
+}
